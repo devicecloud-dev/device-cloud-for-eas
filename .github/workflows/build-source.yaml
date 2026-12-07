@@ -14,6 +14,10 @@ on:
 jobs:
   build:
     name: Build
+    # workflow_dispatch can be started from any branch. This job pushes HEAD to
+    # main as a ruleset bypass actor, so on any other ref it could move main to
+    # that branch.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -35,6 +39,10 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v7
         with:
+          # The push below uses the credentials checkout saves. Without the app
+          # token here they are GITHUB_TOKEN's, which can't bypass main's
+          # rulesets, so the dist commit is rejected (GH013).
+          token: ${{ steps.push-token.outputs.token || github.token }}
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -51,21 +59,18 @@ jobs:
       - name: Compile files
         run: pnpm build
 
-      - name: Setup Git Credentials
+      - name: Commit and push dist if it changed
         run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain -- dist/)" ]; then
+            echo "dist/ is up to date."
+            exit 0
+          fi
+
           git config user.name github-actions
           git config user.email github-actions@github.com
-
-      - name: Commit Files
-        continue-on-error: true
-        run: |
-          git add dist/index.js -f
+          git add dist/index.js
           # [skip ci]: app-token pushes start workflows (GITHUB_TOKEN pushes
           # never did). This keeps it that way.
           git commit -m "[CI] Add changes" -m "[skip ci]"
-
-      - name: Push changes
-        uses: ad-m/github-push-action@v1.3.0
-        with:
-          github_token: ${{ steps.push-token.outputs.token || secrets.GITHUB_TOKEN }}
-          branch: main
+          git push origin HEAD:main
